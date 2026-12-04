@@ -1,3 +1,4 @@
+
 #!/usr/bin/env bash
 #
 # Copyright (C) 2026 John Garner <segfaultcoredump@gmail.com>
@@ -257,6 +258,31 @@ v_hostname() {
 v_unitid() {
     if [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; then return 0; fi
     note "Use letters, digits, '.', '_' and '-', starting with a letter or digit, up to 64 characters."
+    return 1
+}
+v_relay_url() {
+    if (( ${#1} <= 2048 )) && [[ $1 =~ ^[Hh][Tt][Tt][Pp][Ss]?://[^/?#[:space:]]+(/[^?#[:space:]]*)?$ ]]; then
+        if [[ ${1,,} == http://* ]]; then
+            note "Plain http:// works, but https:// is better: the API key and secret go with every request."
+        fi
+        return 0
+    fi
+    note "Enter an http:// or https:// address with no spaces, '?' or '#', e.g. https://relay.example.com"
+    return 1
+}
+# PikaRelay API keys and secrets: printable ASCII, no spaces, up to 128 characters
+v_relay_cred() {
+    local LC_ALL=C
+    [[ $1 =~ ^[[:graph:]]{1,128}$ ]]
+}
+v_relay_key() {
+    v_relay_cred "$1" && return 0
+    note "Paste the key from the relay's Admin page: no spaces, up to 128 characters."
+    return 1
+}
+v_relay_secret() {
+    v_relay_cred "$1" && return 0
+    note "Paste the secret shown when the key was created: no spaces, up to 128 characters."
     return 1
 }
 v_tz() {
@@ -628,6 +654,51 @@ config_txt_block() {
     rm -f "$tmp"
 }
 
+# toml_str VALUE: VALUE as a TOML basic string (the values are printable ASCII, so only \ and " need escaping)
+toml_str() {
+    local s=${1//\\/\\\\}
+    printf '"%s"' "${s//\"/\\\"}"
+}
+
+# relay_probe URL [KEY SECRET]: ask a PikaRelay for this unit's commands (GET /commands/{UnitID},
+# which changes nothing) and print one word: ok, auth (401), role (403: not a reader key),
+# notsetup (503), badurl (anything else) or unreachable.
+relay_probe() {
+    local url=$1 key=${2:-} secret=${3:-} body code hdr=''
+    local -a opts=()
+    if ! command -v curl >/dev/null; then echo unreachable; return 0; fi
+    # The credentials go in on stdin, so they never show up in ps
+    if [[ -n $key ]]; then
+        printf -v hdr 'X-Pika-Key: %s\nX-Pika-Secret: %s\n' "$key" "$secret"
+        opts=(-H @-)
+    fi
+    body=$(mktemp)
+    code=$(printf '%s' "$hdr" |
+        curl -sS -m 8 -o "$body" -w '%{http_code}' "${opts[@]}" "$url/commands/$A_UNIT_ID" 2>/dev/null) || code=000
+    case $code in
+        200) if grep -q '"commands"' "$body"; then echo ok; else echo badurl; fi ;;
+        401) echo auth ;;
+        403) echo role ;;
+        503) echo notsetup ;;
+        000) echo unreachable ;;
+        *)   echo badurl ;;
+    esac
+    rm -f "$body"
+}
+
+# pr_remote_current: the [Remote] settings in the current PikaReader config, as four NUL-terminated
+# fields (Enabled true/false, URL, Key, Secret). Prints nothing if there's no readable config.
+pr_remote_current() {
+    [[ -r $PR_CONFIG ]] || return 0
+    python3 - "$PR_CONFIG" <<'PY' 2>/dev/null || true
+import sys, tomllib
+with open(sys.argv[1], "rb") as f:
+    r = tomllib.load(f).get("Remote", {})
+fields = ["true" if r.get("Enabled") is True else "false"] + [str(r.get(k, "")) for k in ("URL", "Key", "Secret")]
+sys.stdout.write("".join(v + "\0" for v in fields))
+PY
+}
+
 boot_files_sum() { cat "$CONFIG_TXT" "$CMDLINE_TXT" /etc/fstab 2>/dev/null | sha256sum; }
 
 ########################################################################################
@@ -642,7 +713,7 @@ save_answers() {
         echo "# PikaReader4Pi setup answers, $(date -Is). Written by setup.sh; used as defaults on a re-run."
         if [[ -n $stage ]]; then printf 'STAGE=%q\n' "$stage"; fi
         for v in "${!A_@}"; do
-            if [[ $secrets == n && $v == A_WIFI_PSK ]]; then continue; fi
+            if [[ $secrets == n && ( $v == A_WIFI_PSK || $v == A_RELAY_SECRET ) ]]; then continue; fi
             if [[ $v =~ ^A_READER_(TYPE|IP|POWER)_([0-9]+)$ ]] && (( BASH_REMATCH[2] > ${A_READER_COUNT:-0} )); then continue; fi
             printf '%s=%q\n' "$v" "${!v}"
         done
@@ -1176,6 +1247,87 @@ iv_wifi() {
     fi
 }
 
+iv_relay() {
+    section "PikaRelay"
+    say "A PikaRelay web server passes reads, status and commands between this unit and the timing"
+    say "software when there is no direct network path between them (e.g. the unit is on a cell modem)."
+    local cur_on='' cur_url='' cur_key='' saved_secret='' probe need keep again
+    if [[ -f $PR_CONFIG ]]; then
+        { IFS= read -r -d '' cur_on && IFS= read -r -d '' cur_url &&
+          IFS= read -r -d '' cur_key && IFS= read -r -d '' saved_secret; } < <(pr_remote_current) || true
+    fi
+    # Defaults: what PikaReader's config has now (its Settings page can change it), else the previous answers
+    if [[ $cur_on == true ]]; then
+        A_RELAY=y A_RELAY_URL=$cur_url A_RELAY_KEY=$cur_key
+    elif [[ $cur_on == false ]]; then
+        A_RELAY=n A_RELAY_URL=${cur_url:-${A_RELAY_URL:-}} A_RELAY_KEY=${cur_key:-${A_RELAY_KEY:-}}
+    fi
+    ask_yn A_RELAY "Send reads and status to a PikaRelay server?" "${A_RELAY:-n}"
+    if [[ $A_RELAY != y ]]; then
+        A_RELAY_URL='' A_RELAY_KEY='' A_RELAY_SECRET='' A_RELAY_AUTH=''
+        return 0
+    fi
+
+    while :; do
+        ask A_RELAY_URL "PikaRelay URL (add /index.php if its web server doesn't rewrite URLs)" "${A_RELAY_URL:-}" v_relay_url
+        A_RELAY_URL=${A_RELAY_URL%/}
+        info "Checking $A_RELAY_URL"
+        probe=$(relay_probe "$A_RELAY_URL")
+        case $probe in
+            auth) say "The relay is in secure mode: it needs a reader API key and secret."
+                  need=y; break ;;
+            ok)   say "The relay accepts readers without a key (insecure mode)."
+                  ask_yn A_RELAY_AUTH "Use an API key and secret anyway?" "${A_RELAY_AUTH:-n}"
+                  need=$A_RELAY_AUTH; break ;;
+            badurl)
+                  warn "That address answered, but not like a PikaRelay. If its web server doesn't rewrite"
+                  note "URLs, add /index.php, e.g. https://example.com/relay/index.php"
+                  ask_yn again "Enter the URL again?" y
+                  if [[ $again == y ]]; then continue; fi ;;
+            notsetup)
+                  warn "The relay isn't set up yet (or its database is down). Finish its setup page." ;;
+            *)    warn "Couldn't reach the relay (no network yet?). The settings are saved anyway."
+                  note "Once the unit is online, PikaReader's Settings page shows whether it connects." ;;
+        esac
+        ask_yn A_RELAY_AUTH "Does the relay need an API key and secret?" "${A_RELAY_AUTH:-y}"
+        need=$A_RELAY_AUTH
+        break
+    done
+    A_RELAY_AUTH=$need
+
+    if [[ $need != y ]]; then
+        A_RELAY_KEY='' A_RELAY_SECRET=''
+        return 0
+    fi
+    while :; do
+        local prev_key=${A_RELAY_KEY:-}
+        say "Create a key with the 'reader' role on the relay's Admin page."
+        ask A_RELAY_KEY "API key" "${A_RELAY_KEY:-}" v_relay_key
+        # The secret in PikaReader's config only goes with the key saved beside it
+        if [[ $A_RELAY_KEY != "$cur_key" ]]; then saved_secret=''; fi
+        keep=n
+        if [[ $A_RELAY_KEY == "$prev_key" && -n ${A_RELAY_SECRET:-$saved_secret} ]]; then
+            ask_yn keep "Keep the saved secret for this key?" y
+        fi
+        if [[ $keep == y ]]; then
+            A_RELAY_SECRET=${A_RELAY_SECRET:-$saved_secret}
+        else
+            ask_secret A_RELAY_SECRET "API secret (not shown)" v_relay_secret
+        fi
+        if [[ $probe != ok && $probe != auth ]]; then break; fi
+        case $(relay_probe "$A_RELAY_URL" "$A_RELAY_KEY" "$A_RELAY_SECRET") in
+            ok)   info "The relay accepted the key."; break ;;
+            auth) warn "The relay rejected that key or secret." ;;
+            role) warn "That key doesn't have the 'reader' role (it is probably a PikaDownloader key)." ;;
+            *)    warn "Couldn't check the key: the relay stopped answering."; break ;;
+        esac
+        ask_yn again "Enter the key and secret again?" y
+        if [[ $again != y ]]; then break; fi
+        A_RELAY_SECRET=''
+        saved_secret=''
+    done
+}
+
 iv_journal() {
     section "SD card protection"
     if [[ $JOURNAL_ON == y ]]; then
@@ -1225,6 +1377,7 @@ interview() {
     iv_network
     iv_readers
     iv_wifi
+    iv_relay
     iv_journal
     iv_pikareader
 }
@@ -1318,6 +1471,15 @@ synopsis() {
     fi
     bullet "Launcher $LAUNCHER: Serial GC, $(heap_mb) MB heap"
     bullet "Config files: $PR_CONFIG and $P4_CONFIG"
+    if [[ ${A_RELAY:-n} == y ]]; then
+        if [[ -n ${A_RELAY_KEY:-} ]]; then
+            bullet "PikaRelay: send reads and status to $A_RELAY_URL (key $A_RELAY_KEY, secret ********)"
+        else
+            bullet "PikaRelay: send reads and status to $A_RELAY_URL (insecure mode, no key)"
+        fi
+    else
+        bullet "PikaRelay: off"
+    fi
     bullet "Service $SERVICE (runs as $SVC_USER, starts at boot)"
     if [[ $A_BAT_LOG == y ]]; then bullet "Battery calibration log: $BASE/logs/battery.csv"; fi
 
@@ -1365,7 +1527,9 @@ a_user_dirs() {
     if (( ${#groups[@]} )); then usermod -aG "$(IFS=,; echo "${groups[*]}")" "$SVC_USER"; fi
     # Code, launcher and installer belong to root; only config, db and logs are the service's.
     install -d -o root -g root -m 755 "$BASE" "$BASE/app" "$BASE/lib" "$BASE/bin" "$ETC_DIR"
-    install -d -o "$SVC_USER" -g "$SVC_USER" -m 755 "$BASE/config" "$BASE/db" "$BASE/logs"
+    install -d -o "$SVC_USER" -g "$SVC_USER" -m 755 "$BASE/db" "$BASE/logs"
+    # 750: PikaReader's config can hold the PikaRelay secret, and PikaReader rewrites it as 644
+    install -d -o "$SVC_USER" -g "$SVC_USER" -m 750 "$BASE/config"
     init_backup_dir
 }
 
@@ -1888,10 +2052,14 @@ Retention = $((10#$A_RETENTION))
 # commands (start, rewind, change profile) from it. Can also be set on the
 # Settings page, where changes take effect right away.
 [Remote]
-Enabled = false
-URL = ""
-Key = ""
-Secret = ""
+Enabled = $([[ ${A_RELAY:-n} == y ]] && echo true || echo false)
+# Where PikaRelay is installed, e.g. "https://relay.example.com", or
+# "https://example.com/relay/index.php" if its web server doesn't rewrite URLs.
+URL = $(toml_str "${A_RELAY_URL:-}")
+# A reader API key and its secret from the relay's Admin page (secure mode).
+# Leave both blank for an insecure relay.
+Key = $(toml_str "${A_RELAY_KEY:-}")
+Secret = $(toml_str "${A_RELAY_SECRET:-}")
 
 # One [[Reader.Readers]] section per reader, each with a unique Index.
 # Type is IMPINJ or ZEBRA. Everything except Index, Type and IP is optional.
@@ -1914,7 +2082,8 @@ IP = "$(getv "A_READER_IP_$i")"
 "Power Level" = "$(getv "A_READER_POWER_$i")"
 EOF
         done
-    } | put_file "$PR_CONFIG" 644 "$SVC_USER:$SVC_USER"
+    } | put_file "$PR_CONFIG" 640 "$SVC_USER:$SVC_USER"
+    chmod 750 "$BASE/config"   # it can hold the PikaRelay secret (installs before this was 755)
     info "Wrote $PR_CONFIG"
 }
 

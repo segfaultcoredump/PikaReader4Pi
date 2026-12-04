@@ -9,7 +9,7 @@ On a freshly imaged Raspberry Pi OS Trixie Lite (64-bit) Pi with internet access
 ```
 curl -fsSL https://raw.githubusercontent.com/PikaTimer/PikaReader4Pi/main/setup.sh | sudo bash
 ```
-The installer asks about the unit and its hardware (hostname / unit ID, GPS, RTC, fan, battery, buttons, readers and networks), shows a summary of what it will do, and changes nothing until you type `yes`. It then:
+The installer asks about the unit and its hardware (hostname / unit ID, GPS, RTC, fan, battery, buttons, readers, networks and an optional [PikaRelay](https://github.com/PikaTimer/PikaRelay/) server), shows a summary of what it will do, and changes nothing until you type `yes`. It then:
 * turns on full data journaling for the root filesystem
 * sets up I2C, the GPS and PPS, the RTC and chrony
 * sets up the reader network, the optional DHCP-with-static-fallback, and wifi

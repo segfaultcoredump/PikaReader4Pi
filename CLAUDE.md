@@ -148,6 +148,10 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   3. Stage A: packages, the `pikareader` user, hostname/timezone, boot config, journaling, gpsd, RTC, NetworkManager.
   4. If a reboot is needed: the answers go to `/root/.pikareader-setup.state` (0600; it holds the wifi password) and the script to `/root/pikareader-setup.sh`, with a motd notice. The user runs `sudo bash /root/pikareader-setup.sh` after the reboot.
   5. Stage B: hardware checks, the chrony drop-in, then install (git clone, jar from the GitHub release, launcher, both configs, the systemd unit), then start and smoke-test.
+- PikaRelay (`iv_relay`): optional. It writes `[Remote]` in `PikaReader.toml`.
+  - `relay_probe` checks the URL and the credentials with `GET /commands/{UnitID}` (read-only; 401 = secure mode or a bad key, 403 = not a `reader` key).
+  - On a re-run the defaults come from the current `PikaReader.toml`, because PikaReader's Settings page can change them.
+  - `A_RELAY_SECRET` is kept out of the answers file (like `A_WIFI_PSK`). `config/` is 750 because PikaReader rewrites its config as 644.
 - Re-running on an installed unit offers "update" (code and jar only) or "reconfigure". The secret-free answers are kept in `/etc/pikareader/setup-answers.conf`; it is root-owned because root sources it.
 - Layout:
   - `/opt/pikareader/{app/PikaReader4Pi,lib,bin}` belong to root.
