@@ -762,8 +762,8 @@ check_internet() {
 
 iv_hostname() {
     section "Unit name"
-    say "The hostname is also this unit's ID: PikaReader reports it to the timing software,"
-    say "and the LCD shows it, so every unit needs its own short name, e.g. pr4-01."
+    say "The unit ID defaults to the hostname in upper case (pr4-01 -> PR4-01). PikaReader reports"
+    say "it to the timing software and the LCD shows it, so every unit needs its own short name."
     say "Current hostname: $CURRENT_HOSTNAME"
     local def=${A_HOSTNAME:-$CURRENT_HOSTNAME} old_host=${A_HOSTNAME:-$CURRENT_HOSTNAME}
     if ! v_hostname "$def" >/dev/null; then def=''; fi
@@ -771,8 +771,11 @@ iv_hostname() {
     if (( ${#A_HOSTNAME} > 8 )); then
         warn "Long names are cut short on the LCD: the top row is 20 characters, shared with the IP address."
     fi
-    local def_id=${A_UNIT_ID:-$A_HOSTNAME}
-    if [[ ${A_UNIT_ID:-} == "$old_host" ]]; then def_id=$A_HOSTNAME; fi
+    local def_id=${A_UNIT_ID:-${A_HOSTNAME^^}}
+    # A unit ID that followed the old hostname (in either case) follows the new one.
+    if [[ ${A_UNIT_ID:-} == "$old_host" || ${A_UNIT_ID:-} == "${old_host^^}" ]]; then
+        def_id=${A_HOSTNAME^^}
+    fi
     ask A_UNIT_ID "Unit ID (shown on the LCD and reported to the timing software)" "$def_id" v_unitid
 }
 

@@ -47,7 +47,7 @@ If the launcher returns straight away (java was put in the background), PikaRead
 
 What PikaReader4Pi uses from PikaReader's settings:
 * **HTTP port**: PikaReader4Pi expects port 8080. If PikaReader uses another port, set `port` in the `[PikaReader]` table of `~/.PikaReader4Pi.cfg` to match.
-* **Unit ID**: shown at the top left of the LCD. Keep it short (e.g. `PR4-04`), because the IP address shares the line.
+* **Unit ID**: shown at the top left of the LCD. Keep it short (e.g. `PR4-04`), because the IP address shares the line. The installer defaults it to the hostname in upper case.
 * **Reader profiles**: holding the start button while stopped steps through PikaReader's profiles in PikaReader's order. The LCD shows a short code made of the first letter of each word of the profile's name ("Split Side Panels" shows as `P:SSP`). Pick names that give distinct codes. You need at least two profiles for the profile button to be useful.
 * **Battery status**: every 2 seconds PikaReader4Pi writes `{"BATTERY": <percent>, "RUNTIME_REMAINING": "H:MM"}` to `/tmp/pikareader.status` (the `status_file` setting in `[Battery]`), so PikaReader can report the unit's battery level. If PikaReader reads it from a different path, change `status_file` to match.
 
