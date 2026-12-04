@@ -108,6 +108,8 @@ TimeoutStopSec=30
 WantedBy=multi-user.target
 ```
 
+The service user must be able to write to `WorkingDirectory`, because lgpio creates its notification pipes (`.lgd-nfy*`) there. Otherwise it fails at startup with `xCreatePipe: Can't set permissions`. If the code lives somewhere read-only, add `RuntimeDirectory=pikareader4pi`, `Environment=LG_WD=/run/pikareader4pi` and `WorkingDirectory=/run/pikareader4pi`.
+
 Then enable and start it:
 ```
 sudo systemctl daemon-reload

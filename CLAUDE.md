@@ -153,6 +153,7 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   - `/opt/pikareader/{app/PikaReader4Pi,lib,bin}` belong to root.
   - `config`, `db` and `logs` belong to the `pikareader` service user.
   - The battery status file is `/run/pikareader/status` (systemd `RuntimeDirectory`).
+  - The unit's `WorkingDirectory` and `LG_WD` are also `/run/pikareader`. lgpio creates its notification FIFOs (`.lgd-nfy*`) in `LG_WD` and opens them relative to the cwd, so both must point at a directory the service user can write. The root-owned app dir gives `xCreatePipe: Can't set permissions` and a crash on `import lgpio`.
 - Files it manages outside `/opt/pikareader`:
   - a marked block at the end of `config.txt`
   - `/etc/chrony/conf.d/pikareader.conf`

@@ -1999,9 +1999,12 @@ User=$SVC_USER
 Group=$SVC_USER
 Environment=PIKAREADER4PI_CONFIG=$P4_CONFIG
 Environment=PYTHONDONTWRITEBYTECODE=1
-# /run/pikareader holds the battery status file PikaReader reads (tmpfs: no SD card writes)
+# /run/pikareader holds the battery status file PikaReader reads, and lgpio's notification
+# FIFOs (.lgd-nfy*): lgpio creates them in \$LG_WD but opens them relative to the cwd, so both
+# must point at a directory the service user can write (tmpfs: no SD card writes)
 RuntimeDirectory=pikareader
-WorkingDirectory=$APP_DIR
+Environment=LG_WD=/run/pikareader
+WorkingDirectory=/run/pikareader
 ExecStart=/usr/bin/python3 -u $APP_DIR/PikaReader4Pi.py
 Restart=on-failure
 RestartSec=5
