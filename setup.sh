@@ -854,8 +854,26 @@ iv_unit() {
     section "PikaReader basics"
     say "Current timezone: $CURRENT_TZ (the LCD clock and the read times use it)"
     ask A_TIMEZONE "Timezone" "${A_TIMEZONE:-$CURRENT_TZ}" v_tz
-    ask_choice A_CHIP_FORMAT "How should chip numbers be reported?" "${A_CHIP_FORMAT:-Decimal}" \
-        "Decimal|what most timing software expects" "Hex|the raw tag EPC in hex"
+    say ""
+    say "${C_B}Chip numbers${C_0}"
+    say "Each tag stores its chip number in a field called the EPC. The EPC is written in"
+    say "hex (base 16: digits 0-9 plus A-F), not the everyday decimal (base 10) numbers."
+    say "Tag encoders put chip number 1234 into the EPC in one of two ways:"
+    say ""
+    say "  Encoder converts 1234 to hex first:        EPC = 04D2"
+    say "  Encoder copies the digits 1234 straight:   EPC = 1234"
+    say ""
+    say "PikaReader must undo whatever the encoder did, or the numbers come out wrong:"
+    say ""
+    say "                                      EPC = 04D2     EPC = 1234"
+    say "  Decimal (convert the EPC back)        1234 right     4660 wrong"
+    say "  Hex     (use the EPC digits as-is)     4D2 wrong     1234 right"
+    say ""
+    say "Not sure? Read a tag after setup: if the chip number doesn't match the one"
+    say "printed on it, change this on PikaReader's Settings page."
+    ask_choice A_CHIP_FORMAT "How should PikaReader report chip numbers?" "${A_CHIP_FORMAT:-Decimal}" \
+        "Decimal|convert the EPC from hex (encoder converted the number to hex)" \
+        "Hex|use the EPC as-is (encoder copied the digits straight in)"
     ask A_PORT "PikaReader web UI / API port" "${A_PORT:-8080}" v_port
     ask A_RETENTION "Days of chip reads to keep" "${A_RETENTION:-180}" v_days
 }
@@ -2033,7 +2051,10 @@ UnitID = "$A_UNIT_ID"
 # AUTO uses the system timezone (set by setup.sh). Or set a zone ID such as "America/Chicago".
 Timezone = "AUTO"
 
-# How tag chips are reported: "Decimal" or "Hex".
+# How chip numbers are reported. "Decimal" converts the tag's EPC from hex
+# (EPC 04D2 -> 1234), for encoders that convert the chip number to hex first.
+# "Hex" uses the EPC as-is (EPC 1234 -> 1234), for encoders that copy the
+# chip number's digits straight into the EPC.
 ChipFormat = "$A_CHIP_FORMAT"
 
 # PikaReader4Pi writes the battery level here every 2 seconds.
